@@ -218,13 +218,46 @@ def resize(h, w, t):
     u.SetWindowPos(h, None, 0, 0, w + ww - cw, t + wh - ch, 0x0002 | 0x0004 | 0x0010)
 
 
-def openapp(r, L, i, t):
+def hits(r):
+    """Everything on Porthole's page that can be clicked, and where, as of the last time it was drawn."""
+    out = {}
+    try:
+        for l in open(os.path.join(r.home, "hits.txt"), encoding="utf-8").read().splitlines():
+            a, b, c, e, k = l.split(" ", 4)
+            out.setdefault(k, (int(a), int(b), int(c), int(e)))
+    except OSError:
+        pass
+    return out
+
+
+def accept(r, L):
+    """Says the codes match, and waits for the page with the Mac's apps."""
+    check(bool(until(lambda: "yes" in hits(r))), "the PC asks whether the codes match")
+    d = u.GetDpiForWindow(L) / 96
+    click(L, 100 * d, 288 * d)
+    r.seen(" LIST")
+    until(lambda: "dis" in hits(r) and any(k.startswith("a") for k in hits(r)))
+
+
+def redrawn(r, act):
+    """Does something that moves things on the page, and waits until they have moved."""
+    was = hits(r)
+    act()
+    return until(lambda: hits(r) not in ({}, was), 2)
+
+
+def ask(L, i):
+    """Opens an app the way a pinned taskbar icon does."""
     s = i.encode()
     b = C.create_string_buffer(s, len(s))
     st = type("X", (C.Structure,), {"_fields_": [("d", C.c_size_t), ("n", W.DWORD), ("p", C.c_void_p)]})(
         0x504F, len(s), C.cast(b, C.c_void_p)
     )
     u.SendMessageW(L, 0x4A, 0, C.cast(C.pointer(st), C.c_void_p).value)
+
+
+def openapp(r, L, i, t):
+    ask(L, i)
     h = until(lambda: r.remote(t), 5)
     return h[0] if h else None
 
@@ -233,7 +266,7 @@ def pair(r):
     L = r.viewer()
     code = r.seen(r"CODE (\d{6})", 6)
     check(bool(code), "a new PC has to pair, and the Mac shows a code")
-    until(lambda: os.path.exists(os.path.join(r.home, "pair.log")))  # written when the PC shows it too
+    until(lambda: "yes" in hits(r))
     time.sleep(0.4)
     shot(L, "pairing", True)
     return L, code
@@ -243,9 +276,7 @@ def start(name, *apps):
     r = Rig(name)
     try:
         L, code = pair(r)
-        d = u.GetDpiForWindow(L) / 96
-        click(L, 100 * d, 288 * d)
-        r.seen(" LIST")
+        accept(r, L)
         hs = [openapp(r, L, i, t) for i, t in apps]
         for h, (i, t) in zip(hs, apps):
             assert h and until(
@@ -274,7 +305,7 @@ def first_run():
         L, code = pair(r)
         d = u.GetDpiForWindow(L) / 96
         check(not r.seen(r" READY", 0.3), "nothing is shared before the codes are confirmed")
-        click(L, 100 * d, 288 * d)
+        accept(r, L)
         check(bool(r.seen(r"PAIRED")), "pressing 'they match' finishes pairing")
         check(bool(r.seen(r" LIST")), "the PC asks for the list of apps")
         time.sleep(0.5)
@@ -576,9 +607,12 @@ def menus():
         u.SendMessageW(N, 0x06, 1, 0)
         check(bool(r.seen(r"FOCUS 101")), "switching to the window brings it forward on the Mac")
         check(bool(r.seen(r"MENUGET com\.fake\.notes")), "the PC fetches the app's menus")
-        time.sleep(0.3)
-        u.SendMessageW(N, 0x8000 + 50, 0x1000 + 3, 0)
-        check(bool(r.seen(r"MENUPICK com\.fake\.notes serial=7 index=3")), "picking File > Close reaches the Mac")
+
+        def pick(i):
+            u.SendMessageW(N, 0x8000 + 50, 0x1000 + i, 0)
+            return r.seen(rf"MENUPICK com\.fake\.notes serial=7 index={i}$", 0.3)
+
+        check(bool(until(lambda: pick(3))), "picking File > Close reaches the Mac")
         for i, what in (
             (5, "a greyed-out item"),
             (0, "a submenu heading"),
@@ -646,7 +680,7 @@ def hiding():
         check(until(lambda: not r.remote(), 3), "and none are left on the PC")
         check(r.pc.poll() is None, "Porthole itself stays open")
         check(count(" CLOSE ") == 0, "still nothing closed on the Mac")
-        openapp(r, L, "com.fake.notes", "")
+        ask(L, "com.fake.notes")
         a, b = one("Shopping list"), one("Ideas")
         check(bool(a) and bool(b), "choosing the app brings them all back")
         check(bool(a) and wrect(a[0])[:2] == (x0 + 70, y0 + 90), "each where it was")
@@ -662,8 +696,7 @@ def desktops():
     with r:
         L, code = pair(r)
         d = u.GetDpiForWindow(L) / 96
-        click(L, 100 * d, 288 * d)
-        r.seen(" LIST")
+        accept(r, L)
         time.sleep(0.5)
         mf, pf = (os.path.join(r.home, f) for f in ("menu.txt", "pick.txt"))
 
@@ -673,7 +706,6 @@ def desktops():
             open(pf, "w", encoding="utf-8").write(pick)
             send()
             until(lambda: os.path.exists(mf), 3)
-            time.sleep(0.05)
             return open(mf, encoding="utf-8").read() if os.path.exists(mf) else ""
 
         at = lambda x, y, pick="": menu(lambda: click(L, x * d, y * d, 0x204, 0x205), pick)
@@ -771,13 +803,11 @@ def desktops():
         )
         check("Work ✓ (grey)" in bar(N), "and used in the menus")
         shot(L, "desktops_named", True)
-        click(L, 60 * d, 186 * d)
+        redrawn(r, lambda: click(L, 60 * d, 186 * d))
         check(until(lambda: "fold.dfirst=1" in sett(), 2), "a desktop can be folded away")
-        time.sleep(0.1)
         m = at(80, 290)
         check("Diary" in m, "and the next one moves up", m)
-        click(L, 60 * d, 186 * d)
-        time.sleep(0.1)
+        redrawn(r, lambda: click(L, 60 * d, 186 * d))
         b4 = count("OPEN com.fake.calc")
         bar(N, "Quit Fake Notes")
         check(
@@ -834,21 +864,13 @@ def menubar():
         barfiles(r.home)
         L, code = pair(r)
         d = u.GetDpiForWindow(L) / 96
-        click(L, 100 * d, 288 * d)
-        r.seen(" LIST")
+        accept(r, L)
         sett = lambda: read("settings.txt")
         count = lambda rx: len(re.findall(rx, r.log(), re.M))
 
         def spot(key):
-            return (
-                next(
-                    ((int(a) + int(c)) // 2, (int(b) + int(e)) // 2, (int(a), int(b), int(c), int(e)))
-                    for a, b, c, e, k in (l.split(" ", 4) for l in read("hits.txt").splitlines())
-                    if k == key
-                )
-                if key in [l.split(" ", 4)[4] for l in read("hits.txt").splitlines()]
-                else None
-            )
+            q = hits(r).get(key)
+            return q and ((q[0] + q[2]) // 2, (q[1] + q[3]) // 2, q)
 
         def tap(key, right=False):
             p = until(lambda: spot(key), 2)
@@ -862,7 +884,6 @@ def menubar():
             open(path("pick.txt"), "w", encoding="utf-8").write(pick)
             send()
             until(lambda: os.path.exists(path("menu.txt")), 3)
-            time.sleep(0.05)
             return read("menu.txt") if os.path.exists(path("menu.txt")) else ""
 
         tray = lambda: {l.split("\t")[1]: l.split("\t") for l in read("tray.txt").splitlines()}
@@ -888,10 +909,14 @@ def menubar():
             "the battery's tip says how it's doing",
             tray()[BAT][2],
         )
-        im = shot(L)
-        x0, y0, x1, y1 = spot("b:com.fake.tool")[2]
+
+        def white():
+            im = shot(L)
+            x0, y0, x1, y1 = spot("b:com.fake.tool")[2]
+            return max(sum(im.getpixel((x, y))) for x in range(x0, x1) for y in range(y0, y1)) > 600
+
         check(
-            max(sum(im.getpixel((x, y))) for x in range(x0, x1) for y in range(y0, y1)) > 600,
+            until(white, 3),
             "a white picture stays readable on a dark page",
         )
         p = tap("b:" + CC)
@@ -918,10 +943,10 @@ def menubar():
         time.sleep(0.6)
         tap("b:com.fake.tool")
         P = until(panel, 4)
-        time.sleep(0.3)
+        until(lambda: corners_ok(P), 4)
         click(P, 50, 60)
         check(bool(r.seen(r"MOUSE 400 kind=1 btn=0 .*x=50\.\d y=60\.\d")), "clicks in a panel reach the Mac")
-        check(until(lambda: r.remote("Calculator"), 5) and not panel(), "an app opened from a panel shows up here")
+        check(until(lambda: r.remote("Calculator") and not panel(), 5), "an app opened from a panel shows up here")
         u.PostMessageW(r.remote("Calculator")[0], 0x10, 0, 0)
         time.sleep(0.6)
         tap("b:com.apple.menuextra.clock")
@@ -936,7 +961,8 @@ def menubar():
             m,
         )
         check(
-            until(lambda: "com.fake.tool" in tray(), 2) and "bar.t.com.fake.tool=1" in sett(), "and puts it in the tray"
+            until(lambda: "com.fake.tool" in tray() and "bar.t.com.fake.tool=1" in sett(), 2),
+            "and puts it in the tray",
         )
         event("com.fake.tool", 0x400)
         check(
@@ -958,8 +984,7 @@ def menubar():
         )
         shot(L, "bar_low", True)
         tap("gear")
-        time.sleep(0.1)
-        check(bool(spot("o:place=bottom")), "the settings open")
+        check(bool(until(lambda: spot("o:place=bottom"), 2)), "the settings open")
         shot(L, "bar_settings", True)
         for k, v in (
             ("battery", "percent"),
@@ -969,24 +994,23 @@ def menubar():
             ("menus", "off"),
         ):
             tap(f"o:{k}={v}")
-            check(f"bar.{k}={v}" in sett(), f"{k} can be set to {v}")
+            check(until(lambda: f"bar.{k}={v}" in sett(), 2), f"{k} can be set to {v}")
 
         for _ in range(30):  # scroll down to it
             if spot("t:com.fake.tool") and spot("t:com.fake.tool")[1] < client(L)[1] - 30 * d:
                 break
-            u.PostMessageW(L, 0x20A, (-60 & 0xFFFF) << 16, 0)
-            time.sleep(0.05)
+            redrawn(r, lambda: u.PostMessageW(L, 0x20A, (-60 & 0xFFFF) << 16, 0))
         old = set(tray())
         tap("t:com.fake.tool")
         check(until(lambda: "com.fake.tool" not in tray(), 2), "a tray icon can be switched off", str(old))
         tap("p:com.fake.tool")
-        check("bar.p.com.fake.tool=0" in sett(), "and so can an item on the page")
+        check(until(lambda: "bar.p.com.fake.tool=0" in sett(), 2), "and so can an item on the page")
         shot(L, "bar_settings2", True)
         tap("done")
-        time.sleep(0.1)
         H = client(L)[1]
+        low = lambda: spot("b:" + BAT) and spot("b:" + BAT)[1] > H - 100 * d
         check(
-            spot("b:" + BAT)[1] > H - 100 * d and not spot("b:com.fake.tool") and not spot("m:File"),
+            until(lambda: low() and not spot("b:com.fake.tool") and not spot("m:File"), 2),
             "the page follows: at the bottom, without that item or the menus",
             read("hits.txt")[:600],
         )

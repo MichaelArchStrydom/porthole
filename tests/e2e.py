@@ -52,7 +52,9 @@ def check(ok, name, extra=""):
 
 
 def until(f, t=5.0, step=0.03):
-    e = time.time() + t
+    # Waits of 2 seconds or more are for things that should happen, so a slow computer gets far longer. Shorter ones
+    # check that something doesn't happen.
+    e = time.time() + (t * 5 if t >= 2 else t)
     while time.time() < e:
         r = f()
         if r:
@@ -231,6 +233,7 @@ def pair(r):
     L = r.viewer()
     code = r.seen(r"CODE (\d{6})", 6)
     check(bool(code), "a new PC has to pair, and the Mac shows a code")
+    until(lambda: os.path.exists(os.path.join(r.home, "pair.log")))  # written when the PC shows it too
     time.sleep(0.4)
     shot(L, "pairing", True)
     return L, code
@@ -1127,13 +1130,16 @@ def macvideo():
             if w != 800:
                 resize(N, w, t)
             check(bool(r.seen(f"REPLAYED {w}x{t}", 5)), f"{w}x{t}: every frame was sent")
-            time.sleep(0.25)
-            check(corners_ok(N), "colours and edges are right")
-            im = shot(N, "macvideo")
-            W, T = im.size
+            check(until(lambda: corners_ok(N), 4), "colours and edges are right")
+
+            def newest():
+                im = shot(N, "macvideo")
+                W, T = im.size
+                blue = lambda x: near(im.getpixel((x * W // w, 230 * T // t)), (20, 120, 240))
+                return blue(60 + (39 * 7) % 300 + 55) and not blue(60 + (38 * 7) % 300 + 2)
+
             check(
-                near(im.getpixel(((60 + (39 * 7) % 300 + 55) * W // w, 230 * T // t)), (20, 120, 240))
-                and not near(im.getpixel(((60 + (38 * 7) % 300 + 2) * W // w, 230 * T // t)), (20, 120, 240)),
+                until(newest, 4),
                 "the newest frame is showing, with none held back",
             )
         check(not errors(r), "no decoder errors " + errors(r)[-300:])

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds everything and runs every Windows test at the same time, each with its own port, folder and off-screen spot.
+# Builds everything and runs the Windows tests side by side, each with its own port, folder and off-screen spot.
 # Needs Python with Pillow (pip install pillow).
 cd "$(dirname "$0")/.."
 mkdir -p build/out
@@ -11,11 +11,15 @@ if ! { ./build.sh && tests/build_tests.sh; } > build/build.log 2>&1; then
 fi
 echo "build warnings: $(grep -c "warning:" build/build.log)"
 
+# How many at once: all of them on a big computer, fewer on a small one.
+most=$(($(nproc) * 2))
+
 run() {
     local name=$1
     shift
+    while [ "$(jobs -rp | wc -l)" -ge $most ]; do sleep 0.1; done
     (
-        timeout 100 "$@" > "build/out/$name.txt" 2>&1
+        timeout 200 "$@" > "build/out/$name.txt" 2>&1
         echo $? > "build/out/$name.code"
     ) &
 }

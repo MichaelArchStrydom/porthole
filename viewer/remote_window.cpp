@@ -791,6 +791,11 @@ LRESULT RemoteWindow::handle(UINT m, WPARAM w, LPARAM l) {
         for (auto& [id, r] : app.windows)
             if (r->info.kind == WK_POPUP && r->info.parent == info.wid) r->placePopup();
         return 0;
+    case WM_GETMINMAXINFO:
+        // Windows won't let a window outgrow the screen. Tests run off-screen, on machines with very small ones.
+        if (!app.test) break;
+        ((MINMAXINFO*)l)->ptMaxTrackSize = {16000, 16000};
+        return 0;
     case WM_DPICHANGED:
         if (panel()) {
             if (view_) startStream();

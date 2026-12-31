@@ -24,11 +24,9 @@ jobs:
           name: Porthole-windows
           path: build/Porthole.exe
 
-  # The real app against the pretend Mac. GitHub's machines have no graphics card and can be slow, so a failure here
-  # is worth a look but doesn't block anything.
+  # The real app against the pretend Mac, drawn without a graphics card because GitHub's machines have none.
   windows-app:
     runs-on: windows-latest
-    continue-on-error: true
     defaults:
       run:
         shell: bash

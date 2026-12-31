@@ -1,0 +1,53 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./build.sh
+      - run: tests/build_tests.sh
+      - run: for t in unit_core unit_clip unit_ui; do ./build/$t.exe; done
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Porthole-windows
+          path: build/Porthole.exe
+
+  # The real app against the pretend Mac. GitHub's machines have no graphics card and can be slow, so a failure here
+  # is worth a look but doesn't block anything.
+  windows-app:
+    runs-on: windows-latest
+    continue-on-error: true
+    defaults:
+      run:
+        shell: bash
+    env:
+      LAYOUTS: 1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - run: tests/run_all.sh
+
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: mac/build.sh

@@ -1,0 +1,50 @@
+name: Release
+
+# Pushing a tag such as v0.1.0 builds both apps from that exact code and puts them in a draft release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: build/Porthole.exe
+
+  mac:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - run: mac/build.sh --universal
+      - run: ditto -c -k --keepParent mac/build/Porthole.app Porthole-mac.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mac
+          path: Porthole-mac.zip
+
+  release:
+    needs: [windows, mac]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - run: sha256sum Porthole.exe Porthole-mac.zip > SHA256SUMS.txt
+      - run: gh release create "$TAG" Porthole.exe Porthole-mac.zip SHA256SUMS.txt --draft --title "$TAG" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}

@@ -63,6 +63,19 @@ def until(f, t=5.0, step=0.03):
     return f()
 
 
+def read(*path):
+    """A file that Porthole or the pretend Mac writes. It can't be opened at the moment it's being replaced."""
+    p = os.path.join(*path)
+    for _ in range(50):
+        try:
+            return open(p, encoding="utf-8", errors="replace").read()
+        except FileNotFoundError:
+            return ""
+        except OSError:
+            time.sleep(0.02)
+    return ""
+
+
 class Rig:
     def __init__(s, name, flags=(), home=None):
         s.home = home or tempfile.mkdtemp(prefix="porthole_")
@@ -221,12 +234,9 @@ def resize(h, w, t):
 def hits(r):
     """Everything on Porthole's page that can be clicked, and where, as of the last time it was drawn."""
     out = {}
-    try:
-        for l in open(os.path.join(r.home, "hits.txt"), encoding="utf-8").read().splitlines():
-            a, b, c, e, k = l.split(" ", 4)
-            out.setdefault(k, (int(a), int(b), int(c), int(e)))
-    except OSError:
-        pass
+    for l in read(r.home, "hits.txt").splitlines():
+        a, b, c, e, k = l.split(" ", 4)
+        out.setdefault(k, (int(a), int(b), int(c), int(e)))
     return out
 
 
@@ -293,7 +303,7 @@ NOTES, CALC = ("com.fake.notes", "Shopping list"), ("com.fake.calc", "Calculator
 
 def videolog(r):
     p = os.path.join(r.home, "video.log")
-    return open(p).read() if os.path.exists(p) else ""
+    return read(p)
 
 
 def errors(r):
@@ -581,7 +591,7 @@ def mackeys():
         key(N, 0x56, 0x2F)
         key(N, 0x11, 0x1D, dn=False)
         check(bool(r.seen(K("19", 1, 8))), "after choosing Windows shortcuts, Ctrl+V is ⌘V")
-        check("keys=windows" in open(os.path.join(r.home, "settings.txt")).read(), "and the choice is remembered")
+        check("keys=windows" in read(r.home, "settings.txt"), "and the choice is remembered")
 
 
 def clipboard():
@@ -591,14 +601,14 @@ def clipboard():
     with r:
         key(N, 0x74, 0x3F)
         check(
-            until(lambda: os.path.exists(f) and open(f, "rb").read() == b"\x01\x0c\0\0\0from the mac", 3),
+            until(lambda: read(f) == "\x01\x0c\0\0\0from the mac", 3),
             "what's copied on the Mac arrives",
         )
         os.remove(f)
         u.SendMessageW(N, 0x8000 + 50, 13, 0)
         key(N, 0x74, 0x3F)
         check(not until(lambda: os.path.exists(f), 0.6), "not when sharing is switched off")
-        check("clipboard=off" in open(os.path.join(r.home, "settings.txt")).read(), "and that is remembered")
+        check("clipboard=off" in read(r.home, "settings.txt"), "and that is remembered")
 
 
 def menus():
@@ -690,7 +700,7 @@ def hiding():
 def desktops():
     """Windows from every desktop at once, or one desktop at a time; names; and the Dock-style menus."""
     r = Rig("desks", ["--desktops"])
-    sett = lambda: open(os.path.join(r.home, "settings.txt"), encoding="utf-8").read()
+    sett = lambda: read(r.home, "settings.txt")
     vis = lambda: sorted(map(text, r.remote()))
     count = lambda rx: len(re.findall(rx, r.log(), re.M))
     with r:
@@ -706,7 +716,7 @@ def desktops():
             open(pf, "w", encoding="utf-8").write(pick)
             send()
             until(lambda: os.path.exists(mf), 3)
-            return open(mf, encoding="utf-8").read() if os.path.exists(mf) else ""
+            return read(mf)
 
         at = lambda x, y, pick="": menu(lambda: click(L, x * d, y * d, 0x204, 0x205), pick)
         bar = lambda h, pick="": menu(lambda: u.PostMessageW(h, 0xA5, 2, 0), pick)
@@ -852,20 +862,12 @@ def menubar():
     r = Rig("bar", ["--bar"])
     path = lambda f: os.path.join(r.home, f)
 
-    def read(f):
-        for _ in range(20):
-            try:
-                return open(path(f), encoding="utf-8").read()
-            except OSError:
-                time.sleep(0.02)
-        return ""
-
     with r:
         barfiles(r.home)
         L, code = pair(r)
         d = u.GetDpiForWindow(L) / 96
         accept(r, L)
-        sett = lambda: read("settings.txt")
+        sett = lambda: read(r.home, "settings.txt")
         count = lambda rx: len(re.findall(rx, r.log(), re.M))
 
         def spot(key):
@@ -884,9 +886,9 @@ def menubar():
             open(path("pick.txt"), "w", encoding="utf-8").write(pick)
             send()
             until(lambda: os.path.exists(path("menu.txt")), 3)
-            return read("menu.txt") if os.path.exists(path("menu.txt")) else ""
+            return read(r.home, "menu.txt")
 
-        tray = lambda: {l.split("\t")[1]: l.split("\t") for l in read("tray.txt").splitlines()}
+        tray = lambda: {l.split("\t")[1]: l.split("\t") for l in read(r.home, "tray.txt").splitlines()}
         T = lambda: r.wins("PortholeTray")[0]
         event = lambda key, e: u.PostMessageW(T(), 0x8000 + 60, 0, int(tray()[key][0]) << 16 | e)
         panel = lambda: next((h for h in r.remote("") if client(h)[1] > 300), None)
@@ -895,7 +897,7 @@ def menubar():
         check(
             bool(until(lambda: spot("b:" + CC) and spot("m:File"), 4)),
             "it's on the page, with the menus of the app in front",
-            read("hits.txt"),
+            read(r.home, "hits.txt"),
         )
         time.sleep(0.3)
         shot(L, "bar", True)
@@ -1012,7 +1014,7 @@ def menubar():
         check(
             until(lambda: low() and not spot("b:com.fake.tool") and not spot("m:File"), 2),
             "the page follows: at the bottom, without that item or the menus",
-            read("hits.txt")[:600],
+            read(r.home, "hits.txt")[:600],
         )
         check(bool(r.seen("BARWATCH 5")), "and the Mac no longer reports the app in front")
         shot(L, "bar_bottom", True)
@@ -1075,7 +1077,7 @@ def hostile():
     """The other computer sends thousands of broken and hostile messages. Porthole must shrug them off."""
     r, L, (N,) = start("hostile", NOTES)
     f = os.path.join(r.home, "pair.log")
-    check("new" in open(f).read() and "CHANGED" not in open(f).read(), "an ordinary first pairing has no warning")
+    check("new" in read(f) and "CHANGED" not in read(f), "an ordinary first pairing has no warning")
     with r:
         key(N, 0x77, 0x42)
         check(bool(r.seen("ATTACKED", 10)), "the burst was sent")
@@ -1127,7 +1129,7 @@ def discovery():
         check(
             bool(
                 until(
-                    lambda: os.path.exists(f) and re.search(r"Fake MacBook .+ 47800", open(f, encoding="utf-8").read()),
+                    lambda: re.search(r"Fake MacBook .+ 47800", read(f)),
                     8,
                 )
             ),
@@ -1208,7 +1210,7 @@ def refused():
     r.viewer()
     f = os.path.join(r.home, "pair.log")
     check(
-        until(lambda: os.path.exists(f) and "CHANGED" in open(f).read(), 5),
+        until(lambda: "CHANGED" in read(f), 5),
         "there's a warning when a different computer answers at a paired one's address",
     )
     check(not r.seen("READY", 0.3), "and it isn't trusted")

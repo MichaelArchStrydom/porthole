@@ -45,8 +45,12 @@ void writeFileAtomic(const std::wstring& p, const Bytes& d) {
     DWORD n = 0;
     BOOL ok = WriteFile(h, d.data(), (DWORD)d.size(), &n, nullptr) && FlushFileBuffers(h);
     CloseHandle(h);
-    if (!ok || !MoveFileExW(t.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING))
-        throw std::runtime_error("cannot write settings");
+    // Another program, such as an antivirus or a backup, may have the old file open for a moment.
+    for (int i = 0; ok && !MoveFileExW(t.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING); i++) {
+        ok = i < 25;
+        Sleep(10);
+    }
+    if (!ok) throw std::runtime_error("cannot write settings");
 }
 
 KeyPair loadIdentity() {
